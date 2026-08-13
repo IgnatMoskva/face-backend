@@ -1,7 +1,8 @@
-fastapi
-uvicorn
-python-multipart
-mediapipe
-opencv-python-headless
-numpy
-gunicorn
+fastapi==0.115.0
+uvicorn==0.32.0
+python-multipart==0.0.12
+mediapipe==0.10.14
+opencv-python-headless==4.10.0.84
+numpy==1.26.4
+protobuf==4.25.5
+gunicorn==23.0.0
