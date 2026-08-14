@@ -1,12 +1,14 @@
 import base64
+import io
 import json
 import os
+import time
 
 import requests
+from PIL import Image
 
 
 class AnalyzerError(Exception):
-    """Ошибка анализа лица."""
     pass
 
 
@@ -17,13 +19,6 @@ GEMINI_URL = (
     + GEMINI_MODEL
     + ":generateContent"
 )
-
-MIME_TYPES = {
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".png": "image/png",
-    ".webp": "image/webp",
-}
 
 PROMPT = """You are a strict scientific expert in anthropometry and golden ratio of the face.
 Your task is to give MAXIMUM HONEST and objective evaluation of facial proportions.
@@ -63,8 +58,7 @@ Return STRICTLY JSON without explanations:
 If face is not detected - return "face_detected": false.
 Be objective. Average person = 5/10.
 If you give score higher than real - answer will be rejected. Be strict like scientific reviewer.
-Write strong_zones, growth_zones and advice in Russian language.
-"""
+Write strong_zones, growth_zones and advice in Russian language."""
 
 
 def _to_float(value, default):
@@ -83,15 +77,27 @@ def _clean_json_text(text):
     return text.strip()
 
 
+def _prepare_image(image_path: str):
+    try:
+        with Image.open(image_path) as img:
+            img = img.convert("RGB")
+            w, h = img.size
+            if max(w, h) > 1024:
+                scale = 1024 / max(w, h)
+                img = img.resize((int(w * scale), int(h * scale)), Image.LANCZOS)
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=85)
+            return "image/jpeg", base64.b64encode(buf.getvalue()).decode("utf-8")
+    except Exception:
+        with open(image_path, "rb") as f:
+            return "image/jpeg", base64.b64encode(f.read()).decode("utf-8")
+
+
 def analyze_image(image_path: str) -> dict:
     if not GEMINI_API_KEY:
         raise AnalyzerError("На сервере не настроен GEMINI_API_KEY.")
 
-    ext = os.path.splitext(image_path)[1].lower()
-    mime = MIME_TYPES.get(ext, "image/jpeg")
-
-    with open(image_path, "rb") as f:
-        b64 = base64.b64encode(f.read()).decode("utf-8")
+    mime, b64 = _prepare_image(image_path)
 
     payload = {
         "contents": [
@@ -113,13 +119,24 @@ def analyze_image(image_path: str) -> dict:
         "Content-Type": "application/json",
     }
 
-    try:
-        resp = requests.post(GEMINI_URL, json=payload, headers=headers, timeout=60)
-    except requests.RequestException as e:
-        raise AnalyzerError(f"Не удалось связаться с Gemini: {e}")
+    resp = None
+    last_error = ""
+    for attempt in range(3):
+        try:
+            r = requests.post(GEMINI_URL, json=payload, headers=headers, timeout=90)
+            if r.status_code == 200:
+                resp = r
+                break
+            last_error = f"Ошибка Gemini API ({r.status_code})."
+            if r.status_code not in (429, 500, 503):
+                break
+            time.sleep(3)
+        except requests.RequestException as e:
+            last_error = f"Не удалось связаться с Gemini: {e}"
+            time.sleep(2)
 
-    if resp.status_code != 200:
-        raise AnalyzerError(f"Ошибка Gemini API ({resp.status_code}).")
+    if resp is None:
+        raise AnalyzerError(last_error or "Неизвестная ошибка.")
 
     try:
         data = resp.json()
