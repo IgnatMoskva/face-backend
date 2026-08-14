@@ -20,61 +20,62 @@ MODELS = [m.strip() for m in os.getenv("GEMINI_MODELS", _default_models).split("
 if _env_model and _env_model not in MODELS:
     MODELS.insert(0, _env_model)
 
-PROMPT = """You are a strict forensic anthropometrist. You measure facial proportions from a photo and score them harshly and honestly. No politeness, no inflation, no compliments.
+PROMPT = """You are a strict forensic anthropometrist and harsh appearance analyst (looksmaxxing terminology). Analyze the face on the photo with maximum honesty. No politeness, no inflation, no compliments.
 
 CALIBRATION (follow exactly):
-1-2: severe facial disproportions
+1-2: severe disproportions
 3-4: clearly below average
-5: slightly below average (MOST ordinary people belong here)
-6: average
-7: above average, already good-looking
+4-5: ordinary person (MOST people belong here)
+6: above average
+7: good-looking
 8: very handsome / beautiful
-9-10: elite model-level face (extremely rare, almost never give)
-The default score for a random person must be 4-5. Give 7+ only for obviously exceptional geometry. Never inflate to be nice.
+9-10: elite model-level (almost never give)
+Overall score for a random person must be 3.5-4.5. Never inflate.
 
-MEASURE THESE RATIOS (estimate from pixels, as precisely as possible):
-face_ratio = face height (hairline to chin) / face width (cheek to cheek). Ideal 1.30-1.50.
-eye_symmetry = similarity of left and right eye size and shape, 0-1.
-eye_spacing = distance between eye centers / face width. Ideal 0.40-0.46.
-nose_eye_ratio = nose width / distance between inner eye corners. Ideal 0.90-1.10.
-mouth_nose_ratio = mouth width / nose width. Ideal 1.40-1.70.
-thirds_balance = equality of the three vertical face thirds, 0-1.
-jaw_symmetry = similarity of left and right jaw halves, 0-1.
-
-For each ratio also give a sub-score 1-10 (10 = exactly ideal).
-
-Analyze ONLY geometry. Ignore hair, makeup, clothes, age, beard.
+Estimate all values from pixels as precisely as possible.
 
 Return STRICTLY this JSON and nothing else:
 {
   "face_detected": true,
+  "photo_quality": {"score": number 0-100, "comment": "one sentence in Russian: is the photo suitable (angle, light, face size)"},
   "score": number 1-10,
-  "metrics": {
-    "face_ratio": number,
-    "eye_symmetry": number,
-    "eye_spacing": number,
-    "nose_eye_ratio": number,
-    "mouth_nose_ratio": number,
-    "thirds_balance": number,
-    "jaw_symmetry": number
+  "measurements": {
+    "canthal_tilt": number signed degrees (-5..+8),
+    "gonial_angle": number 110-160,
+    "symmetry": number 70-99,
+    "thirds_balance": number 70-99,
+    "width_height": number 1.2-1.7,
+    "jaw_cheek": number 0.6-1.1,
+    "eye_openness": number 0.2-0.5,
+    "nose_width": number 0.25-0.45,
+    "nose_length": number 0.25-0.45,
+    "nose_shape": number 1.0-1.6,
+    "lip_height": number 0.15-0.35,
+    "mouth_width": number 0.3-0.55,
+    "eye_spacing": number 0.9-1.3,
+    "forehead_height": number 0.25-0.45,
+    "philtrum": number 0.2-0.45
   },
-  "metric_scores": {
-    "face_ratio": number 1-10,
-    "eye_symmetry": number 1-10,
-    "eye_spacing": number 1-10,
-    "nose_eye_ratio": number 1-10,
-    "mouth_nose_ratio": number 1-10,
-    "thirds_balance": number 1-10,
-    "jaw_symmetry": number 1-10
+  "details": {
+    "canthal_tilt": number 1-10,
+    "eye_set": number 1-10,
+    "jawline": number 1-10,
+    "gonial": number 1-10,
+    "zygomatic": number 1-10,
+    "chin_projection": number 1-10,
+    "nose_harmony": number 1-10,
+    "symmetry_face": number 1-10,
+    "skin_quality": number 1-10,
+    "face_proportions": number 1-10
   },
-  "strong_zones": [1-3 short strings in Russian],
-  "growth_zones": [1-3 short strings in Russian],
-  "advice": [3-4 concrete advice strings in Russian]
+  "strong_zones": [ {"emoji": "one emoji", "title": "short in Russian", "text": "1-2 honest sentences in Russian"}, 2 items ],
+  "growth_zones": [ {"emoji": "one emoji", "title": "short in Russian", "text": "1-2 honest sentences in Russian"}, 3 items ]
 }
 
-If no face or multiple faces - return "face_detected": false.
-If you give a score higher than the real one - the answer will be rejected.
-Zone names in Russian, short: "симметрия глаз", "пропорции лица", "зона носа", "зона рта", "трети лица", "линия челюсти", "посадка глаз"."""
+Rules:
+- If no face or multiple faces - "face_detected": false.
+- Analyze ONLY geometry and condition: symmetry, canthal tilt, gonial angle, jaw, cheekbones, nose, lips, skin, hairstyle suitability, neck.
+- If you give a score higher than the real one - the answer will be rejected. Be harsh like a scientific reviewer."""
 
 
 def _to_float(value, default):
@@ -107,6 +108,22 @@ def _prepare_image(image_path: str):
     except Exception:
         with open(image_path, "rb") as f:
             return "image/jpeg", base64.b64encode(f.read()).decode("utf-8")
+
+
+def _zones_list(raw, limit):
+    out = []
+    if isinstance(raw, list):
+        for z in raw[:limit]:
+            if isinstance(z, dict):
+                title = str(z.get("title", "")).strip()
+                if not title:
+                    continue
+                out.append({
+                    "emoji": str(z.get("emoji", "•")).strip()[:4] or "•",
+                    "title": title[:60],
+                    "text": str(z.get("text", "")).strip()[:300],
+                })
+    return out
 
 
 def analyze_image(image_path: str) -> dict:
@@ -178,29 +195,37 @@ def analyze_image(image_path: str) -> dict:
     if not result.get("face_detected", True):
         raise AnalyzerError("Не удалось найти лицо. Попробуй другое фото.")
 
-    metric_keys = [
-        "face_ratio", "eye_symmetry", "eye_spacing", "nose_eye_ratio",
-        "mouth_nose_ratio", "thirds_balance", "jaw_symmetry",
-    ]
-    defaults = {
-        "face_ratio": 1.4, "eye_symmetry": 0.9, "eye_spacing": 0.43,
-        "nose_eye_ratio": 1.0, "mouth_nose_ratio": 1.55,
-        "thirds_balance": 0.85, "jaw_symmetry": 0.9,
+    m_def = {
+        "canthal_tilt": 2.0, "gonial_angle": 130.0, "symmetry": 90.0,
+        "thirds_balance": 88.0, "width_height": 1.4, "jaw_cheek": 0.85,
+        "eye_openness": 0.35, "nose_width": 0.32, "nose_length": 0.33,
+        "nose_shape": 1.2, "lip_height": 0.22, "mouth_width": 0.42,
+        "eye_spacing": 1.0, "forehead_height": 0.33, "philtrum": 0.3,
+    }
+    d_def = {
+        "canthal_tilt": 5.0, "eye_set": 5.0, "jawline": 5.0, "gonial": 5.0,
+        "zygomatic": 5.0, "chin_projection": 5.0, "nose_harmony": 5.0,
+        "symmetry_face": 5.0, "skin_quality": 5.0, "face_proportions": 5.0,
     }
 
-    metrics_in = result.get("metrics") or {}
-    scores_in = result.get("metric_scores") or {}
+    m_in = result.get("measurements") or {}
+    d_in = result.get("details") or {}
 
-    metrics = {k: round(_to_float(metrics_in.get(k), defaults[k]), 3) for k in metric_keys}
-    metric_scores = {k: round(max(1.0, min(10.0, _to_float(scores_in.get(k), 5.0))), 1) for k in metric_keys}
+    measurements = {k: round(_to_float(m_in.get(k), v), 2) for k, v in m_def.items()}
+    details = {k: round(max(1.0, min(10.0, _to_float(d_in.get(k), v))), 1) for k, v in d_def.items()}
+
+    pq = result.get("photo_quality") or {}
 
     return {
         "ok": True,
         "score": round(max(1.0, min(10.0, _to_float(result.get("score"), 5.0))), 1),
-        "metrics": metrics,
-        "metric_scores": metric_scores,
-        "strong_zones": result.get("strong_zones") or ["пропорции лица"],
-        "growth_zones": result.get("growth_zones") or [],
-        "advice": result.get("advice") or ["Делай фото при ровном фронтальном свете."],
+        "photo_quality": {
+            "score": round(max(0.0, min(100.0, _to_float(pq.get("score"), 80.0))), 0),
+            "comment": str(pq.get("comment", "Снимок подходит для анализа.")).strip()[:220],
+        },
+        "measurements": measurements,
+        "details": details,
+        "strong_zones": _zones_list(result.get("strong_zones"), 3),
+        "growth_zones": _zones_list(result.get("growth_zones"), 4),
         "error": None,
     }
