@@ -14,7 +14,7 @@ class AnalyzerError(Exception):
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 
-_default_models = "gemini-3.7-flash,gemini-3.5-flash,gemini-3.0-flash,gemini-2.5-flash,gemini-2.0-flash"
+_default_models = "gemini-3.7-flash,gemini-3.5-flash,gemini-3.0-flash,gemini-2.5-flash"
 _env_model = os.getenv("GEMINI_MODEL", "").strip()
 MODELS = [m.strip() for m in os.getenv("GEMINI_MODELS", _default_models).split(",") if m.strip()]
 if _env_model and _env_model not in MODELS:
