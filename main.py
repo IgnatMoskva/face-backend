@@ -4,6 +4,19 @@ import tempfile
 from fastapi import FastAPI, File, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+import sys
+print("=" * 50)
+print("Python:", sys.version)
+try:
+    import numpy
+    print("NumPy:", numpy.__version__)
+except: pass
+try:
+    import mediapipe
+    print("MediaPipe:", mediapipe.__version__)
+    print("Has solutions:", hasattr(mediapipe, 'solutions'))
+except: pass
+print("=" * 50)
 
 from analyzer import analyze_image, AnalyzerError
 
