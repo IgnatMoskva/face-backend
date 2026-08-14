@@ -106,4 +106,87 @@ def _prepare_image(image_path: str):
             return "image/jpeg", base64.b64encode(buf.getvalue()).decode("utf-8")
     except Exception:
         with open(image_path, "rb") as f:
-            return "image/jpeg", base64.b64encode(f.read()).decode
+            return "image/jpeg", base64.b64encode(f.read()).decode("utf-8")
+
+
+def analyze_image(image_path: str) -> dict:
+    if not GEMINI_API_KEY:
+        raise AnalyzerError("На сервере не настроен GEMINI_API_KEY.")
+
+    mime, b64 = _prepare_image(image_path)
+
+    payload = {
+        "contents": [
+            {
+                "parts": [
+                    {"text": PROMPT},
+                    {"inline_data": {"mime_type": mime, "data": b64}},
+                ]
+            }
+        ],
+        "generationConfig": {
+            "temperature": 0.3,
+            "response_mime_type": "application/json",
+        },
+    }
+
+    headers = {
+        "x-goog-api-key": GEMINI_API_KEY,
+        "Content-Type": "application/json",
+    }
+
+    resp = None
+    last_error = ""
+    for attempt in range(3):
+        try:
+            r = requests.post(GEMINI_URL, json=payload, headers=headers, timeout=90)
+            if r.status_code == 200:
+                resp = r
+                break
+            last_error = f"Ошибка Gemini API ({r.status_code})."
+            if r.status_code not in (429, 500, 503):
+                break
+            time.sleep(3)
+        except requests.RequestException as e:
+            last_error = f"Не удалось связаться с Gemini: {e}"
+            time.sleep(2)
+
+    if resp is None:
+        raise AnalyzerError(last_error or "Неизвестная ошибка.")
+
+    try:
+        data = resp.json()
+        text = data["candidates"][0]["content"]["parts"][0]["text"]
+        result = json.loads(_clean_json_text(text))
+    except Exception:
+        raise AnalyzerError("Gemini вернул неожиданный ответ.")
+
+    if not result.get("face_detected", True):
+        raise AnalyzerError("Не удалось найти лицо. Попробуй другое фото.")
+
+    metric_keys = [
+        "face_ratio", "eye_symmetry", "eye_spacing", "nose_eye_ratio",
+        "mouth_nose_ratio", "thirds_balance", "jaw_symmetry",
+    ]
+    defaults = {
+        "face_ratio": 1.4, "eye_symmetry": 0.9, "eye_spacing": 0.43,
+        "nose_eye_ratio": 1.0, "mouth_nose_ratio": 1.55,
+        "thirds_balance": 0.85, "jaw_symmetry": 0.9,
+    }
+
+    metrics_in = result.get("metrics") or {}
+    scores_in = result.get("metric_scores") or {}
+
+    metrics = {k: round(_to_float(metrics_in.get(k), defaults[k]), 3) for k in metric_keys}
+    metric_scores = {k: round(max(1.0, min(10.0, _to_float(scores_in.get(k), 5.0))), 1) for k in metric_keys}
+
+    return {
+        "ok": True,
+        "score": round(max(1.0, min(10.0, _to_float(result.get("score"), 5.0))), 1),
+        "metrics": metrics,
+        "metric_scores": metric_scores,
+        "strong_zones": result.get("strong_zones") or ["пропорции лица"],
+        "growth_zones": result.get("growth_zones") or [],
+        "advice": result.get("advice") or ["Делай фото при ровном фронтальном свете."],
+        "error": None,
+    }
