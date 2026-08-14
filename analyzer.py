@@ -39,6 +39,7 @@ Return STRICTLY this JSON and nothing else:
   "face_detected": true,
   "photo_quality": {"score": number 0-100, "comment": "one sentence in Russian: is the photo suitable (angle, light, face size)"},
   "score": number 1-10,
+  "summary": "2-3 sentences in Russian: harsh personalized verdict for THIS specific face, mention 2-3 concrete visible features",
   "measurements": {
     "canthal_tilt": number signed degrees (-5..+8),
     "gonial_angle": number 110-160,
@@ -219,6 +220,7 @@ def analyze_image(image_path: str) -> dict:
     return {
         "ok": True,
         "score": round(max(1.0, min(10.0, _to_float(result.get("score"), 5.0))), 1),
+        "summary": str(result.get("summary", "")).strip()[:600],
         "photo_quality": {
             "score": round(max(0.0, min(100.0, _to_float(pq.get("score"), 80.0))), 0),
             "comment": str(pq.get("comment", "Снимок подходит для анализа.")).strip()[:220],
