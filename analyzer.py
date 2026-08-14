@@ -25,43 +25,45 @@ MIME_TYPES = {
     ".webp": "image/webp",
 }
 
-PROMPT = """PROMPT = """Ты строгий научный эксперт по антропометрии и золотому сечению лица.
-Твоя задача - дать МАКСИМАЛЬНО ЧЕСТНУЮ и объективную оценку пропорций лица.
-НЕ будь вежливым. НЕ бойся низких оценок. Оценивай как учёный, а не как друг.
+PROMPT = """You are a strict scientific expert in anthropometry and golden ratio of the face.
+Your task is to give MAXIMUM HONEST and objective evaluation of facial proportions.
+Do not be polite. Do not be afraid of low scores. Evaluate like a scientist, not like a friend.
 
-Критерии оценки (баллы):
-9-10: идеальные пропорции, модельное лицо, золотое сечение
-7-8: привлекательное лицо с небольшими отклонениями
-5-6: среднее лицо, заметная асимметрия или диспропорции
-3-4: серьёзные нарушения пропорций
-1-2: сильные диспропорции
+Scoring criteria (points):
+9-10: ideal proportions, model face, golden ratio
+7-8: attractive face with small deviations
+5-6: average face, noticeable asymmetry or disproportions
+3-4: serious violations of proportions
+1-2: strong disproportions
 
-Анализируй ТОЛЬКО пропорции и геометрию лица:
-- Симметрия (левая/правая половина)
-- Соотношение ширины и высоты лица (идеал 1:1.618)
-- Трети лица (лоб/нос/подбородок должны быть равны)
-- Расположение глаз, носа, рта
-- НЕ оценивай причёску, макияж, одежду, возраст
+Analyze ONLY proportions and geometry of the face:
+- Symmetry (left/right half)
+- Width to height ratio (ideal 1:1.618)
+- Facial thirds (forehead/nose/chin should be equal)
+- Position of eyes, nose, mouth
+- DO NOT evaluate hairstyle, makeup, clothes, age
 
-Верни СТРОГО JSON без пояснений:
+Return STRICTLY JSON without explanations:
 
 {
   "face_detected": true,
-  "score": число от 1 до 10 (БУДЬ СТРОГИМ, большинство людей 4-6),
+  "score": number from 1 to 10 (BE STRICT, most people are 4-6),
   "metrics": {
     "eye_symmetry": 0-1,
-    "face_ratio": число,
-    "mouth_ratio": число,
-    "nose_ratio": число,
+    "face_ratio": number,
+    "mouth_ratio": number,
+    "nose_ratio": number,
     "thirds_balance": 0-1
   },
-  "strong_zones": [1-3 зоны, которые реально сильные],
-  "growth_zones": [1-3 зоны с реальными проблемами],
-  "advice": [3-4 конкретных совета как визуально улучшить пропорции]
+  "strong_zones": ["strong zone 1", "strong zone 2"],
+  "growth_zones": ["problem zone 1", "problem zone 2"],
+  "advice": ["concrete advice 1", "concrete advice 2", "concrete advice 3"]
 }
 
-Если лицо не найдено - "face_detected": false.
-Будь объективным. Средний человек = 5/10."""
+If face is not detected - return "face_detected": false.
+Be objective. Average person = 5/10.
+If you give score higher than real - answer will be rejected. Be strict like scientific reviewer.
+Write strong_zones, growth_zones and advice in Russian language.
 """
 
 
