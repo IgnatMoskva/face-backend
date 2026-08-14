@@ -20,45 +20,61 @@ GEMINI_URL = (
     + ":generateContent"
 )
 
-PROMPT = """You are a strict scientific expert in anthropometry and golden ratio of the face.
-Your task is to give MAXIMUM HONEST and objective evaluation of facial proportions.
-Do not be polite. Do not be afraid of low scores. Evaluate like a scientist, not like a friend.
+PROMPT = """You are a strict forensic anthropometrist. You measure facial proportions from a photo and score them harshly and honestly. No politeness, no inflation, no compliments.
 
-Scoring criteria (points):
-9-10: ideal proportions, model face, golden ratio
-7-8: attractive face with small deviations
-5-6: average face, noticeable asymmetry or disproportions
-3-4: serious violations of proportions
-1-2: strong disproportions
+CALIBRATION (follow exactly):
+1-2: severe facial disproportions
+3-4: clearly below average
+5: slightly below average (MOST ordinary people belong here)
+6: average
+7: above average, already good-looking
+8: very handsome / beautiful
+9-10: elite model-level face (extremely rare, almost never give)
+The default score for a random person must be 4-5. Give 7+ only for obviously exceptional geometry. Never inflate to be nice.
 
-Analyze ONLY proportions and geometry of the face:
-- Symmetry (left/right half)
-- Width to height ratio (ideal 1:1.618)
-- Facial thirds (forehead/nose/chin should be equal)
-- Position of eyes, nose, mouth
-- DO NOT evaluate hairstyle, makeup, clothes, age
+MEASURE THESE RATIOS (estimate from pixels, as precisely as possible):
+face_ratio = face height (hairline to chin) / face width (cheek to cheek). Ideal 1.30-1.50.
+eye_symmetry = similarity of left and right eye size and shape, 0-1.
+eye_spacing = distance between eye centers / face width. Ideal 0.40-0.46.
+nose_eye_ratio = nose width / distance between inner eye corners. Ideal 0.90-1.10.
+mouth_nose_ratio = mouth width / nose width. Ideal 1.40-1.70.
+thirds_balance = equality of the three vertical face thirds, 0-1.
+jaw_symmetry = similarity of left and right jaw halves, 0-1.
 
-Return STRICTLY JSON without explanations:
+For each ratio also give a sub-score 1-10 (10 = exactly ideal).
 
+Analyze ONLY geometry. Ignore hair, makeup, clothes, age, beard.
+
+Return STRICTLY this JSON and nothing else:
 {
   "face_detected": true,
-  "score": number from 1 to 10 (BE STRICT, most people are 4-6),
+  "score": number 1-10,
   "metrics": {
-    "eye_symmetry": 0-1,
     "face_ratio": number,
-    "mouth_ratio": number,
-    "nose_ratio": number,
-    "thirds_balance": 0-1
+    "eye_symmetry": number,
+    "eye_spacing": number,
+    "nose_eye_ratio": number,
+    "mouth_nose_ratio": number,
+    "thirds_balance": number,
+    "jaw_symmetry": number
   },
-  "strong_zones": ["strong zone 1", "strong zone 2"],
-  "growth_zones": ["problem zone 1", "problem zone 2"],
-  "advice": ["concrete advice 1", "concrete advice 2", "concrete advice 3"]
+  "metric_scores": {
+    "face_ratio": number 1-10,
+    "eye_symmetry": number 1-10,
+    "eye_spacing": number 1-10,
+    "nose_eye_ratio": number 1-10,
+    "mouth_nose_ratio": number 1-10,
+    "thirds_balance": number 1-10,
+    "jaw_symmetry": number 1-10
+  },
+  "strong_zones": [1-3 short strings in Russian],
+  "growth_zones": [1-3 short strings in Russian],
+  "advice": [3-4 concrete advice strings in Russian]
 }
 
-If face is not detected - return "face_detected": false.
-Be objective. Average person = 5/10.
-If you give score higher than real - answer will be rejected. Be strict like scientific reviewer.
-Write strong_zones, growth_zones and advice in Russian language."""
+If no face or multiple faces - return "face_detected": false.
+If you give a score higher than the real one - the answer will be rejected.
+Zone names in Russian, short: "симметрия глаз", "пропорции лица", "зона носа", "зона рта", "трети лица", "линия челюсти", "посадка глаз"."""
 
 
 def _to_float(value, default):
@@ -90,78 +106,4 @@ def _prepare_image(image_path: str):
             return "image/jpeg", base64.b64encode(buf.getvalue()).decode("utf-8")
     except Exception:
         with open(image_path, "rb") as f:
-            return "image/jpeg", base64.b64encode(f.read()).decode("utf-8")
-
-
-def analyze_image(image_path: str) -> dict:
-    if not GEMINI_API_KEY:
-        raise AnalyzerError("На сервере не настроен GEMINI_API_KEY.")
-
-    mime, b64 = _prepare_image(image_path)
-
-    payload = {
-        "contents": [
-            {
-                "parts": [
-                    {"text": PROMPT},
-                    {"inline_data": {"mime_type": mime, "data": b64}},
-                ]
-            }
-        ],
-        "generationConfig": {
-            "temperature": 0.4,
-            "response_mime_type": "application/json",
-        },
-    }
-
-    headers = {
-        "x-goog-api-key": GEMINI_API_KEY,
-        "Content-Type": "application/json",
-    }
-
-    resp = None
-    last_error = ""
-    for attempt in range(3):
-        try:
-            r = requests.post(GEMINI_URL, json=payload, headers=headers, timeout=90)
-            if r.status_code == 200:
-                resp = r
-                break
-            last_error = f"Ошибка Gemini API ({r.status_code})."
-            if r.status_code not in (429, 500, 503):
-                break
-            time.sleep(3)
-        except requests.RequestException as e:
-            last_error = f"Не удалось связаться с Gemini: {e}"
-            time.sleep(2)
-
-    if resp is None:
-        raise AnalyzerError(last_error or "Неизвестная ошибка.")
-
-    try:
-        data = resp.json()
-        text = data["candidates"][0]["content"]["parts"][0]["text"]
-        result = json.loads(_clean_json_text(text))
-    except Exception:
-        raise AnalyzerError("Gemini вернул неожиданный ответ.")
-
-    if not result.get("face_detected", True):
-        raise AnalyzerError("Не удалось найти лицо. Попробуй другое фото.")
-
-    metrics = result.get("metrics") or {}
-
-    return {
-        "ok": True,
-        "score": round(max(1.0, min(10.0, _to_float(result.get("score"), 5.0))), 1),
-        "metrics": {
-            "eye_symmetry": round(_to_float(metrics.get("eye_symmetry"), 0.9), 3),
-            "face_ratio": round(_to_float(metrics.get("face_ratio"), 1.4), 3),
-            "mouth_ratio": round(_to_float(metrics.get("mouth_ratio"), 0.47), 3),
-            "nose_ratio": round(_to_float(metrics.get("nose_ratio"), 0.35), 3),
-            "thirds_balance": round(_to_float(metrics.get("thirds_balance"), 0.85), 3),
-        },
-        "strong_zones": result.get("strong_zones") or ["пропорции лица"],
-        "growth_zones": result.get("growth_zones") or [],
-        "advice": result.get("advice") or ["Делай фото при ровном фронтальном свете."],
-        "error": None,
-    }
+            return "image/jpeg", base64.b64encode(f.read()).decode
