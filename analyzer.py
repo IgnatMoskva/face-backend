@@ -13,12 +13,12 @@ class AnalyzerError(Exception):
 
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.7-flash")
-GEMINI_URL = (
-    "https://generativelanguage.googleapis.com/v1beta/models/"
-    + GEMINI_MODEL
-    + ":generateContent"
-)
+
+_default_models = "gemini-3.7-flash,gemini-3.5-flash,gemini-3.0-flash,gemini-2.5-flash,gemini-2.0-flash"
+_env_model = os.getenv("GEMINI_MODEL", "").strip()
+MODELS = [m.strip() for m in os.getenv("GEMINI_MODELS", _default_models).split(",") if m.strip()]
+if _env_model and _env_model not in MODELS:
+    MODELS.insert(0, _env_model)
 
 PROMPT = """You are a strict forensic anthropometrist. You measure facial proportions from a photo and score them harshly and honestly. No politeness, no inflation, no compliments.
 
@@ -137,19 +137,33 @@ def analyze_image(image_path: str) -> dict:
 
     resp = None
     last_error = ""
-    for attempt in range(3):
-        try:
-            r = requests.post(GEMINI_URL, json=payload, headers=headers, timeout=90)
+    for model in MODELS:
+        url = (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            + model
+            + ":generateContent"
+        )
+        for attempt in range(2):
+            try:
+                r = requests.post(url, json=payload, headers=headers, timeout=90)
+            except requests.RequestException as e:
+                last_error = f"Не удалось связаться с Gemini: {e}"
+                time.sleep(2)
+                continue
+
             if r.status_code == 200:
                 resp = r
                 break
-            last_error = f"Ошибка Gemini API ({r.status_code})."
+
+            last_error = f"Ошибка Gemini API ({r.status_code}) на модели {model}."
+
+            if r.status_code == 404:
+                break
             if r.status_code not in (429, 500, 503):
                 break
-            time.sleep(3)
-        except requests.RequestException as e:
-            last_error = f"Не удалось связаться с Gemini: {e}"
-            time.sleep(2)
+            time.sleep(20 if r.status_code == 429 else 3)
+        if resp is not None:
+            break
 
     if resp is None:
         raise AnalyzerError(last_error or "Неизвестная ошибка.")
